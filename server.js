@@ -14,6 +14,9 @@ const PUB=FLAT?__dirname:path.join(__dirname,'public');
 const FLAT_OK=/^([\w.-]+\.(html|png|svg|wav|mp3|json)|sw\.js)$/i,FLAT_NO=new Set(['data.json','package.json','package-lock.json']);
 const CODE_TTL=5*60e3,SIGNUP_TTL=30*60e3;
 let BOT_USERNAME=process.env.BOT_USERNAME||'';
+const SERVICE_NAME=process.env.SERVICE_NAME||'Vexis';
+const SERVICE={id:'service',first:SERVICE_NAME,last:'',username:'',profiled:true};
+const userById=id=>id==='service'?SERVICE:db.users[id];
 
 /* ---------- хранилище ---------- */
 let db={users:{},sessions:{},msgs:{},seq:0};
@@ -62,6 +65,7 @@ async function onUpdate(up){
  if(!m||!m.text||m.chat.type!=='private')return;
  const cmd=m.text.split(/[\s@]/)[0].toLowerCase(),u=getOrCreate(m.from.id,m.chat.id);
  if(cmd==='/code')return say(u.chat,codeText(issueCode(u)),kb());
+ if(cmd==='/exit'){for(const h of Object.keys(db.sessions))if(db.sessions[h]===u.id)delete db.sessions[h];save();for(const r of[...(conns.get(u.id)||[])])r.end();return say(u.chat,'Все сеансы завершены. Чтобы войти снова, введите номер на сайте.')}
  await say(u.chat,`Ваш номер для входа:\n<code>${fmt(u.phone)}</code>\n\nВведите его на сайте. Код придёт в этот чат, а получить его сразу можно кнопкой ниже или командой /code.`,kb())}
 async function poll(){
  let off=0;
@@ -71,12 +75,12 @@ async function poll(){
 async function startBot(){
  if(BOT_TOKEN&&WEBHOOK){const me=await tg('getMe');BOT_USERNAME=BOT_USERNAME||me.username;
   await tg('setWebhook',{url:SITE_URL+HOOK_PATH,secret_token:HOOK_SECRET,allowed_updates:['message','callback_query'],drop_pending_updates:false});
-  await tg('setMyCommands',{commands:[{command:'start',description:'Получить номер для входа'},{command:'code',description:'Получить код'}]}).catch(()=>{});
+  await tg('setMyCommands',{commands:[{command:'start',description:'Получить номер для входа'},{command:'code',description:'Получить код'},{command:'exit',description:'Завершить все сеансы'}]}).catch(()=>{});
   console.log('Бот: @'+BOT_USERNAME+' (webhook)');return}
  if(!BOT_TOKEN){console.log('BOT_TOKEN не задан: коды выводятся в консоль'+(DEV?' (DEV)':''));return}
  const me=await tg('getMe');BOT_USERNAME=BOT_USERNAME||me.username;
  await tg('deleteWebhook').catch(()=>{});
- await tg('setMyCommands',{commands:[{command:'start',description:'Получить номер для входа'},{command:'code',description:'Получить код'}]}).catch(()=>{});
+ await tg('setMyCommands',{commands:[{command:'start',description:'Получить номер для входа'},{command:'code',description:'Получить код'},{command:'exit',description:'Завершить все сеансы'}]}).catch(()=>{});
  console.log('Бот: @'+BOT_USERNAME);poll()}
 
 
@@ -87,9 +91,12 @@ function link(a,b){for(const[x,y]of[[a,b],[b,a]]){if(!peers.has(x))peers.set(x,n
 function rebuildPeers(){peers.clear();for(const k of Object.keys(db.msgs)){const[a,b]=k.split('|');link(a,b)}}
 rebuildPeers();
 const online=id=>!!(conns.get(id)&&conns.get(id).size);
-const peerPub=u=>({id:u.id,first:u.first||'',last:u.last||'',username:u.username||'',online:online(u.id),seen:u.seen||0});
+const peerPub=u=>u.id==='service'?{id:'service',first:SERVICE_NAME,last:'',username:'',online:false,seen:0,service:1}:({id:u.id,first:u.first||'',last:u.last||'',username:u.username||'',online:online(u.id),seen:u.seen||0});
+function svc(uid,text){const m={id:++db.seq,from:'service',to:uid,text,ts:Date.now(),rp:null,rx:0,read:0};const k=ckey(uid,'service');(db.msgs[k]=db.msgs[k]||[]).push(m);link(uid,'service');save();emit(uid,'msg',{msg:mpub(m),peer:peerPub(SERVICE)})}
+function device(req){const ua=req.headers['user-agent']||'';const os=/Android/.test(ua)?'Android':/iPhone|iPad/.test(ua)?'iOS':/Windows/.test(ua)?'Windows':/Mac OS/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':'неизвестное устройство';const br=/Edg\//.test(ua)?'Edge':/OPR\//.test(ua)?'Opera':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'браузер';return br+', '+os}
+const hasSession=id=>online(id)||Object.values(db.sessions).includes(id);
 function emit(uid,ev,data){const set=conns.get(uid);if(!set)return;const chunk=`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;for(const r of set)r.write(chunk)}
-function presence(u){const d={id:u.id,online:online(u.id),seen:u.seen||0};for(const p of peers.get(u.id)||[])emit(p,'presence',d)}
+function presence(u){const d={id:u.id,online:online(u.id),seen:u.seen||0};for(const p of peers.get(u.id)||[])if(p!==u.id)emit(p,'presence',d)}
 const mpub=m=>({id:m.id,from:m.from,to:m.to,text:m.text,ts:m.ts,rp:m.rp||null,rx:m.rx?1:0,read:m.read?1:0});
 const visible=(u,peer,m)=>m.ts>((u.cleared||{})[peer]||0);
 function openStream(req,res,u){
@@ -101,7 +108,7 @@ function openStream(req,res,u){
  req.on('close',()=>{clearInterval(hb);set.delete(res);if(!set.size){conns.delete(u.id);u.seen=Date.now();save();presence(u)}})}
 function chatList(u){
  const out=[];
- for(const peerId of peers.get(u.id)||[]){const peer=db.users[peerId];if(!peer)continue;
+ for(const peerId of peers.get(u.id)||[]){const peer=userById(peerId);if(!peer)continue;
   const arr=(db.msgs[ckey(u.id,peerId)]||[]).filter(m=>visible(u,peerId,m));if(!arr.length)continue;
   const last=arr[arr.length-1];let unread=0;for(const m of arr)if(m.to===u.id&&!m.read)unread++;
   out.push({peer:peerPub(peer),last:mpub(last),unread})}
@@ -136,7 +143,7 @@ async function api(req,res,url){
  if(p==='/api/events'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');return openStream(req,res,me)}
  if(p==='/api/chats'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');return send(res,200,{chats:chatList(me)})}
  if(p==='/api/chat'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');
-  const peer=db.users[url.searchParams.get('peer')||''];if(!peer||!peer.profiled)return fail(res,404,'NOT_FOUND');
+  const peer=userById(url.searchParams.get('peer')||'');if(!peer||!peer.profiled)return fail(res,404,'NOT_FOUND');
   const arr=(db.msgs[ckey(me.id,peer.id)]||[]).filter(m=>visible(me,peer.id,m)).slice(-300).map(mpub);
   return send(res,200,{peer:peerPub(peer),msgs:arr})}
  if(p==='/api/search'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');
@@ -159,35 +166,37 @@ async function api(req,res,url){
 
  if(p==='/api/send'){if(!me)return fail(res,401,'UNAUTHORIZED');
   if(flood('m:'+me.id,40,6e4))return fail(res,429,'FLOOD');
-  const to=db.users[String(b.to||'')];if(!to||!to.profiled||to.id===me.id)return fail(res,400,'BAD_PEER');
+  const to=db.users[String(b.to||'')];if(!to||!to.profiled)return fail(res,400,'BAD_PEER');const self=to.id===me.id;
   const text=String(b.text==null?'':b.text).replace(/\r\n/g,'\n').trim().slice(0,4096);if(!text)return fail(res,400,'EMPTY');
   let rp=null;if(b.rp&&typeof b.rp==='object')rp={n:clean(b.rp.n,64),t:clean(b.rp.t,200)};
-  const m={id:++db.seq,from:me.id,to:to.id,text,ts:Date.now(),rp,rx:0,read:0};
+  const m={id:++db.seq,from:me.id,to:to.id,text,ts:Date.now(),rp,rx:0,read:self?1:0};
   const k=ckey(me.id,to.id);(db.msgs[k]=db.msgs[k]||[]).push(m);link(me.id,to.id);
   if(me.cleared&&me.cleared[to.id])delete me.cleared[to.id];if(to.cleared&&to.cleared[me.id])delete to.cleared[me.id];
   save();const mp=mpub(m);
-  emit(to.id,'msg',{msg:mp,peer:peerPub(me)});emit(me.id,'msg',{msg:mp,peer:peerPub(to),cid:String(b.cid||'')});
+  if(!self)emit(to.id,'msg',{msg:mp,peer:peerPub(me)});emit(me.id,'msg',{msg:mp,peer:peerPub(to),cid:String(b.cid||'')});
   return send(res,200,{msg:mp})}
  if(p==='/api/read'){if(!me)return fail(res,401,'UNAUTHORIZED');
-  const peer=db.users[String(b.peer||'')];if(!peer)return fail(res,400,'BAD_PEER');
+  const peer=userById(String(b.peer||''));if(!peer)return fail(res,400,'BAD_PEER');
   let n=0;for(const m of db.msgs[ckey(me.id,peer.id)]||[])if(m.to===me.id&&!m.read){m.read=1;n++}
   if(n){save();emit(peer.id,'read',{by:me.id})}emit(me.id,'readsync',{peer:peer.id});return send(res,200,{ok:1})}
  if(p==='/api/typing'){if(!me)return fail(res,401,'UNAUTHORIZED');
   if(flood('t:'+me.id,30,1e4))return send(res,200,{ok:1});
-  const peer=db.users[String(b.to||'')];if(peer)emit(peer.id,'typing',{from:me.id});return send(res,200,{ok:1})}
+  const peer=db.users[String(b.to||'')];if(peer&&peer.id!==me.id)emit(peer.id,'typing',{from:me.id});return send(res,200,{ok:1})}
  if(p==='/api/react'){if(!me)return fail(res,401,'UNAUTHORIZED');
   const id=+b.id;for(const k of Object.keys(db.msgs)){if(!k.split('|').includes(me.id))continue;
    const m=db.msgs[k].find(x=>x.id===id);if(m){m.rx=b.on?1:0;save();const o=m.from===me.id?m.to:m.from;emit(o,'react',{id,on:m.rx,peer:me.id});return send(res,200,{ok:1})}}
   return fail(res,404,'NOT_FOUND')}
  if(p==='/api/chat/delete'){if(!me)return fail(res,401,'UNAUTHORIZED');
-  const peer=db.users[String(b.peer||'')];if(!peer)return fail(res,400,'BAD_PEER');
+  const peer=userById(String(b.peer||''));if(!peer)return fail(res,400,'BAD_PEER');
   me.cleared=me.cleared||{};me.cleared[peer.id]=Date.now();save();return send(res,200,{ok:1})}
  if(p==='/api/auth/send'){
   if(flood('s:'+I,15,6e5))return fail(res,429,'FLOOD');
   const ph=normPhone(b.phone);if(!ph)return fail(res,400,'PHONE_INVALID');
   const u=byPhone(ph);if(!u)return fail(res,404,'PHONE_NOT_FOUND');
   if(flood('p:'+ph,6,6e5))return fail(res,429,'FLOOD');
-  try{await say(u.chat,codeText(issueCode(u)))}catch(e){console.error('send',e.message);return fail(res,502,'BOT_FAIL')}
+  const code=issueCode(u);
+  try{await say(u.chat,codeText(code))}catch(e){console.error('send',e.message);return fail(res,502,'BOT_FAIL')}
+  if(hasSession(u.id))svc(u.id,`Код для входа: ${code}\n\nНе передавайте код никому, даже если его требуют от имени ${SERVICE_NAME}! Если вы не запрашивали код, просто проигнорируйте это сообщение.`);
   return send(res,200,{ok:1,length:5})}
  if(p==='/api/auth/verify'){
   if(flood('v:'+I,30,6e5))return fail(res,429,'FLOOD');
@@ -197,13 +206,16 @@ async function api(req,res,url){
   const okc=given.length===5&&crypto.timingSafeEqual(Buffer.from(given),Buffer.from(c.code));
   if(!okc){if(++c.tries>=5){codes.delete(ph);return fail(res,400,'CODE_EXPIRED')}return fail(res,400,'CODE_INVALID')}
   codes.delete(ph);
-  if(u.profiled)return send(res,200,{token:session(u),user:pub(u)});
+  if(u.profiled){const had=hasSession(u.id);const tk=session(u);
+   if(had)svc(u.id,`Новый вход\n\nМы обнаружили вход в ваш аккаунт с нового устройства.\n\nУстройство: ${device(req)}\nIP-адрес: ${I}\n\nЕсли это были не вы, отправьте боту команду /exit: все сеансы будут завершены.`);
+   return send(res,200,{token:tk,user:pub(u)})}
   const t=rnd();signups.set(t,{id:u.id,exp:Date.now()+SIGNUP_TTL});return send(res,200,{signup:true,signupToken:t})}
  if(p==='/api/auth/signup'){
   const s=signups.get(String(b.signupToken||''));if(!s||s.exp<Date.now())return fail(res,400,'SIGNUP_EXPIRED');
   const first=clean(b.first,64);if(!first)return fail(res,400,'FIRST_EMPTY');
   const u=db.users[s.id];u.first=first;u.last=clean(b.last,64);u.profiled=true;signups.delete(String(b.signupToken));
-  return send(res,200,{token:session(u),user:pub(u)})}
+  const tk2=session(u);svc(u.id,`Добро пожаловать в ${SERVICE_NAME}, ${u.first}! 👋\n\nЗдесь вы будете получать коды входа и уведомления о новых входах в аккаунт.\n\nНайдите друзей по @username в поиске и начните общение.`);
+  return send(res,200,{token:tk2,user:pub(u)})}
  return fail(res,404,'NOT_FOUND')}
 
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon','.json':'application/json','.wav':'audio/wav','.mp3':'audio/mpeg','.webp':'image/webp','.png':'image/png','.webmanifest':'application/manifest+json'};
