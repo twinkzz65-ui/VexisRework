@@ -97,7 +97,8 @@ function device(req){const ua=req.headers['user-agent']||'';const os=/Android/.t
 const hasSession=id=>online(id)||Object.values(db.sessions).includes(id);
 function emit(uid,ev,data){const set=conns.get(uid);if(!set)return;const chunk=`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;for(const r of set)r.write(chunk)}
 function presence(u){const d={id:u.id,online:u.hideSeen?false:online(u.id),seen:u.hideSeen?0:(u.seen||0)};for(const p of peers.get(u.id)||[])if(p!==u.id)emit(p,'presence',d)}
-const mpub=m=>({id:m.id,from:m.from,to:m.to,text:m.text,ts:m.ts,rp:m.rp||null,rx:m.rx?1:0,read:m.read?1:0});
+const STICKERS=new Set(['duck_saved','duck_cake']);
+const mpub=m=>({id:m.id,from:m.from,to:m.to,text:m.text,st:m.st||'',ts:m.ts,rp:m.rp||null,rx:m.rx?1:0,read:m.read?1:0});
 const visible=(u,peer,m)=>m.ts>((u.cleared||{})[peer]||0);
 function openStream(req,res,u,sh){res.sh=sh;
  res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','Connection':'keep-alive','X-Accel-Buffering':'no','X-Content-Type-Options':'nosniff'});
@@ -179,9 +180,9 @@ async function api(req,res,url){
  if(p==='/api/send'){if(!me)return fail(res,401,'UNAUTHORIZED');
   if(flood('m:'+me.id,40,6e4))return fail(res,429,'FLOOD');
   const to=db.users[String(b.to||'')];if(!to||!to.profiled)return fail(res,400,'BAD_PEER');const self=to.id===me.id;
-  const text=String(b.text==null?'':b.text).replace(/\r\n/g,'\n').trim().slice(0,4096);if(!text)return fail(res,400,'EMPTY');
+  const text=String(b.text==null?'':b.text).replace(/\r\n/g,'\n').trim().slice(0,4096);const st=STICKERS.has(String(b.st||''))?String(b.st):'';if(!text&&!st)return fail(res,400,'EMPTY');
   let rp=null;if(b.rp&&typeof b.rp==='object')rp={n:clean(b.rp.n,64),t:clean(b.rp.t,200)};
-  const m={id:++db.seq,from:me.id,to:to.id,text,ts:Date.now(),rp,rx:0,read:self?1:0};
+  const m={id:++db.seq,from:me.id,to:to.id,text,ts:Date.now(),rp,rx:0,read:self?1:0};if(st)m.st=st;
   const k=ckey(me.id,to.id);(db.msgs[k]=db.msgs[k]||[]).push(m);link(me.id,to.id);
   if(me.cleared&&me.cleared[to.id])delete me.cleared[to.id];if(to.cleared&&to.cleared[me.id])delete to.cleared[me.id];
   save();const mp=mpub(m);
@@ -235,6 +236,7 @@ const server=http.createServer(async(req,res)=>{
  try{const url=new URL(req.url,'http://x');
   if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/dev/')||url.pathname.startsWith('/tg/'))return await api(req,res,url);
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end()}
+  if(url.pathname==='/.well-known/assetlinks.json'&&process.env.ASSETLINKS){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-cache'});return res.end(process.env.ASSETLINKS)}
   let f=path.normalize(decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
   if(FLAT){const n=path.basename(f);f=FLAT_OK.test(n)&&!FLAT_NO.has(n)?path.join(PUB,n):path.join(PUB,'index.html')}else f=path.join(PUB,f);
   if(!f.startsWith(PUB+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){f=path.join(PUB,'index.html')}
