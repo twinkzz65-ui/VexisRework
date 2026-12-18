@@ -20,7 +20,7 @@ const userById=id=>id==='service'?SERVICE:db.users[id];
 
 /* ---------- хранилище ---------- */
 let db={users:{},sessions:{},msgs:{},seq:0};
-function norm(){db.users=db.users||{};db.sessions=db.sessions||{};db.msgs=db.msgs||{};db.seq=db.seq||0}
+function norm(){db.sessmeta=db.sessmeta||{};db.users=db.users||{};db.sessions=db.sessions||{};db.msgs=db.msgs||{};db.seq=db.seq||0}
 try{db=JSON.parse(fs.readFileSync(DATA,'utf8'))}catch(_){}
 norm();
 async function upstash(cmd){const r=await fetch(UP_URL,{method:'POST',headers:{Authorization:'Bearer '+UP_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(cmd)});
@@ -38,7 +38,7 @@ const rnd=()=>crypto.randomBytes(32).toString('hex');
 const byPhone=p=>Object.values(db.users).find(u=>u.phone===p);
 const byTg=id=>Object.values(db.users).find(u=>u.tg===id);
 const fmt=p=>'+'+p.slice(0,3)+' '+p.slice(3,7)+' '+p.slice(7);
-const pub=u=>({id:u.id,phone:u.phone,first:u.first||'',last:u.last||'',username:u.username||'',bio:u.bio||'',bd:u.bd||''});
+const pub=u=>({id:u.id,phone:u.phone,first:u.first||'',last:u.last||'',username:u.username||'',bio:u.bio||'',bd:u.bd||'',hideSeen:u.hideSeen?1:0});
 function flood(key,max,win){const n=Date.now(),a=(hits.get(key)||[]).filter(t=>n-t<win);a.push(n);hits.set(key,a);return a.length>max}
 setInterval(()=>{const n=Date.now();for(const[k,v]of codes)if(v.exp<n)codes.delete(k);for(const[k,v]of signups)if(v.exp<n)signups.delete(k);for(const[k,a]of hits)if(!a.length||n-a[a.length-1]>6e5)hits.delete(k)},6e4).unref();
 
@@ -65,7 +65,7 @@ async function onUpdate(up){
  if(!m||!m.text||m.chat.type!=='private')return;
  const cmd=m.text.split(/[\s@]/)[0].toLowerCase(),u=getOrCreate(m.from.id,m.chat.id);
  if(cmd==='/code')return say(u.chat,codeText(issueCode(u)),kb());
- if(cmd==='/exit'){for(const h of Object.keys(db.sessions))if(db.sessions[h]===u.id)delete db.sessions[h];save();for(const r of[...(conns.get(u.id)||[])])r.end();return say(u.chat,'Все сеансы завершены. Чтобы войти снова, введите номер на сайте.')}
+ if(cmd==='/exit'){for(const h of Object.keys(db.sessions))if(db.sessions[h]===u.id)delete db.sessmeta[h],delete db.sessions[h];save();for(const r of[...(conns.get(u.id)||[])])r.end();return say(u.chat,'Все сеансы завершены. Чтобы войти снова, введите номер на сайте.')}
  await say(u.chat,`Ваш номер для входа:\n<code>${fmt(u.phone)}</code>\n\nВведите его на сайте. Код придёт в этот чат, а получить его сразу можно кнопкой ниже или командой /code.`,kb())}
 async function poll(){
  let off=0;
@@ -91,15 +91,15 @@ function link(a,b){for(const[x,y]of[[a,b],[b,a]]){if(!peers.has(x))peers.set(x,n
 function rebuildPeers(){peers.clear();for(const k of Object.keys(db.msgs)){const[a,b]=k.split('|');link(a,b)}}
 rebuildPeers();
 const online=id=>!!(conns.get(id)&&conns.get(id).size);
-const peerPub=u=>u.id==='service'?{id:'service',first:SERVICE_NAME,last:'',username:'',online:false,seen:0,service:1}:({id:u.id,first:u.first||'',last:u.last||'',username:u.username||'',online:online(u.id),seen:u.seen||0});
+const peerPub=u=>u.id==='service'?{id:'service',first:SERVICE_NAME,last:'',username:'',online:false,seen:0,service:1}:({id:u.id,first:u.first||'',last:u.last||'',username:u.username||'',online:u.hideSeen?false:online(u.id),seen:u.hideSeen?0:(u.seen||0)});
 function svc(uid,text){const m={id:++db.seq,from:'service',to:uid,text,ts:Date.now(),rp:null,rx:0,read:0};const k=ckey(uid,'service');(db.msgs[k]=db.msgs[k]||[]).push(m);link(uid,'service');save();emit(uid,'msg',{msg:mpub(m),peer:peerPub(SERVICE)})}
 function device(req){const ua=req.headers['user-agent']||'';const os=/Android/.test(ua)?'Android':/iPhone|iPad/.test(ua)?'iOS':/Windows/.test(ua)?'Windows':/Mac OS/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':'неизвестное устройство';const br=/Edg\//.test(ua)?'Edge':/OPR\//.test(ua)?'Opera':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'браузер';return br+', '+os}
 const hasSession=id=>online(id)||Object.values(db.sessions).includes(id);
 function emit(uid,ev,data){const set=conns.get(uid);if(!set)return;const chunk=`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;for(const r of set)r.write(chunk)}
-function presence(u){const d={id:u.id,online:online(u.id),seen:u.seen||0};for(const p of peers.get(u.id)||[])if(p!==u.id)emit(p,'presence',d)}
+function presence(u){const d={id:u.id,online:u.hideSeen?false:online(u.id),seen:u.hideSeen?0:(u.seen||0)};for(const p of peers.get(u.id)||[])if(p!==u.id)emit(p,'presence',d)}
 const mpub=m=>({id:m.id,from:m.from,to:m.to,text:m.text,ts:m.ts,rp:m.rp||null,rx:m.rx?1:0,read:m.read?1:0});
 const visible=(u,peer,m)=>m.ts>((u.cleared||{})[peer]||0);
-function openStream(req,res,u){
+function openStream(req,res,u,sh){res.sh=sh;
  res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','Connection':'keep-alive','X-Accel-Buffering':'no','X-Content-Type-Options':'nosniff'});
  res.write('retry: 3000\nevent: ready\ndata: {}\n\n');
  if(!conns.has(u.id))conns.set(u.id,new Set());
@@ -127,10 +127,13 @@ function send(res,code,obj){const b=JSON.stringify(obj);res.writeHead(code,{'Con
 const fail=(res,code,e,extra)=>send(res,code,Object.assign({error:e},extra));
 function body(req){return new Promise((ok,no)=>{let s='';req.on('data',c=>{s+=c;if(s.length>20000){no(new Error('big'));req.destroy()}});req.on('end',()=>{try{ok(s?JSON.parse(s):{})}catch(e){no(e)}});req.on('error',no)})}
 function authUser(req){const m=/^Bearer (\w{64})$/.exec(req.headers.authorization||'');if(!m)return null;const id=db.sessions[sha(m[1])];return id&&db.users[id]||null}
-function session(u){const t=rnd();db.sessions[sha(t)]=u.id;save();return t}
+function session(u,req){const t=rnd(),h=sha(t);db.sessions[h]=u.id;db.sessmeta[h]={dev:req?device(req):'',ip:req?ip(req):'',ts:Date.now(),last:Date.now()};save();return t}
+const authHash=req=>{const m=/^Bearer (\w{64})$/.exec(req.headers.authorization||'');return m?sha(m[1]):null};
+function dropSession(h){delete db.sessions[h];delete db.sessmeta[h];for(const set of conns.values())for(const r of[...set])if(r.sh===h)r.end()}
 
 async function api(req,res,url){
- const p=url.pathname,me=authUser(req),I=ip(req);
+ const p=url.pathname,me=authUser(req),I=ip(req),SH=me?authHash(req):null;
+ if(SH&&db.sessmeta[SH]&&Date.now()-db.sessmeta[SH].last>60000){db.sessmeta[SH].last=Date.now();save()}
  if(WEBHOOK&&p===HOOK_PATH&&req.method==='POST'){
   if(req.headers['x-telegram-bot-api-secret-token']!==HOOK_SECRET)return fail(res,403,'FORBIDDEN');
   const up=await body(req);res.writeHead(200);res.end();onUpdate(up).catch(e=>console.error('update',e.message));return}
@@ -140,7 +143,7 @@ async function api(req,res,url){
   const v=url.searchParams.get('u')||'';return send(res,200,{free:!unameErr(v)&&unameFree(v,me)})}
  if(p==='/api/me'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');return send(res,200,{user:pub(me)})}
 
- if(p==='/api/events'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');return openStream(req,res,me)}
+ if(p==='/api/events'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');return openStream(req,res,me,SH)}
  if(p==='/api/chats'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');return send(res,200,{chats:chatList(me)})}
  if(p==='/api/chat'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');
   const peer=userById(url.searchParams.get('peer')||'');if(!peer||!peer.profiled)return fail(res,404,'NOT_FOUND');
@@ -152,7 +155,11 @@ async function api(req,res,url){
   const hit=Object.values(db.users).filter(u=>u.id!==me.id&&u.profiled&&u.username&&u.username.toLowerCase().includes(q));
   hit.sort((a,b)=>(b.username.toLowerCase()===q)-(a.username.toLowerCase()===q)||(b.username.toLowerCase().startsWith(q))-(a.username.toLowerCase().startsWith(q))||a.username.length-b.username.length);
   return send(res,200,{users:hit.slice(0,20).map(peerPub)})}
- if(p==='/api/logout'&&req.method==='POST'){const m=/^Bearer (\w{64})$/.exec(req.headers.authorization||'');if(m){delete db.sessions[sha(m[1])];save()}return send(res,200,{ok:1})}
+ if(p==='/api/sessions'&&req.method==='GET'){if(!me)return fail(res,401,'UNAUTHORIZED');
+  const live=new Set();for(const r of conns.get(me.id)||[])if(r.sh)live.add(r.sh);
+  const list=Object.keys(db.sessions).filter(h=>db.sessions[h]===me.id).map(h=>{const m=db.sessmeta[h]||{};return{id:h.slice(0,16),dev:m.dev||'Неизвестное устройство',ip:m.ip||'',ts:m.ts||0,last:m.last||0,current:h===SH,online:live.has(h)}});
+  list.sort((a,b)=>(b.current-a.current)||b.last-a.last);return send(res,200,{sessions:list})}
+ if(p==='/api/logout'&&req.method==='POST'){const m=/^Bearer (\w{64})$/.exec(req.headers.authorization||'');if(m){dropSession(sha(m[1]));save()}return send(res,200,{ok:1})}
  if(req.method!=='POST'&&req.method!=='PATCH')return fail(res,404,'NOT_FOUND');
  const b=await body(req);
  if(p==='/api/me'&&req.method==='PATCH'){if(!me)return fail(res,401,'UNAUTHORIZED');
@@ -160,10 +167,15 @@ async function api(req,res,url){
   if(b.last!==undefined)me.last=clean(b.last,64);
   if(b.bio!==undefined)me.bio=clean(b.bio,140);
   if(b.bd!==undefined)me.bd=clean(b.bd,20);
+  if(b.hideSeen!==undefined){me.hideSeen=b.hideSeen?1:0;presence(me)}
   if(b.username!==undefined){const v=clean(b.username,32);
    if(v!==me.username){if(v&&(unameErr(v)||!unameFree(v,me)))return fail(res,400,'USERNAME_INVALID');me.username=v}}
   save();return send(res,200,{user:pub(me)})}
 
+ if(p==='/api/sessions/end'){if(!me)return fail(res,401,'UNAUTHORIZED');
+  const h=Object.keys(db.sessions).find(x=>db.sessions[x]===me.id&&x.slice(0,16)===String(b.id||''));if(!h||h===SH)return fail(res,400,'BAD_SESSION');dropSession(h);save();return send(res,200,{ok:1})}
+ if(p==='/api/sessions/end_others'){if(!me)return fail(res,401,'UNAUTHORIZED');
+  let n=0;for(const h of Object.keys(db.sessions))if(db.sessions[h]===me.id&&h!==SH){dropSession(h);n++}save();return send(res,200,{ended:n})}
  if(p==='/api/send'){if(!me)return fail(res,401,'UNAUTHORIZED');
   if(flood('m:'+me.id,40,6e4))return fail(res,429,'FLOOD');
   const to=db.users[String(b.to||'')];if(!to||!to.profiled)return fail(res,400,'BAD_PEER');const self=to.id===me.id;
@@ -206,7 +218,7 @@ async function api(req,res,url){
   const okc=given.length===5&&crypto.timingSafeEqual(Buffer.from(given),Buffer.from(c.code));
   if(!okc){if(++c.tries>=5){codes.delete(ph);return fail(res,400,'CODE_EXPIRED')}return fail(res,400,'CODE_INVALID')}
   codes.delete(ph);
-  if(u.profiled){const had=hasSession(u.id);const tk=session(u);
+  if(u.profiled){const had=hasSession(u.id);const tk=session(u,req);
    if(had)svc(u.id,`Новый вход\n\nМы обнаружили вход в ваш аккаунт с нового устройства.\n\nУстройство: ${device(req)}\nIP-адрес: ${I}\n\nЕсли это были не вы, отправьте боту команду /exit: все сеансы будут завершены.`);
    return send(res,200,{token:tk,user:pub(u)})}
   const t=rnd();signups.set(t,{id:u.id,exp:Date.now()+SIGNUP_TTL});return send(res,200,{signup:true,signupToken:t})}
@@ -214,7 +226,7 @@ async function api(req,res,url){
   const s=signups.get(String(b.signupToken||''));if(!s||s.exp<Date.now())return fail(res,400,'SIGNUP_EXPIRED');
   const first=clean(b.first,64);if(!first)return fail(res,400,'FIRST_EMPTY');
   const u=db.users[s.id];u.first=first;u.last=clean(b.last,64);u.profiled=true;signups.delete(String(b.signupToken));
-  const tk2=session(u);svc(u.id,`Добро пожаловать в ${SERVICE_NAME}, ${u.first}! 👋\n\nЗдесь вы будете получать коды входа и уведомления о новых входах в аккаунт.\n\nНайдите друзей по @username в поиске и начните общение.`);
+  const tk2=session(u,req);svc(u.id,`Добро пожаловать в ${SERVICE_NAME}, ${u.first}! 👋\n\nЗдесь вы будете получать коды входа и уведомления о новых входах в аккаунт.\n\nНайдите друзей по @username в поиске и начните общение.`);
   return send(res,200,{token:tk2,user:pub(u)})}
  return fail(res,404,'NOT_FOUND')}
 
