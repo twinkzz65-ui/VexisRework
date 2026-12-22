@@ -10,7 +10,7 @@ android {
         applicationId 'com.vexis.app'
         minSdk 26
         targetSdk 34
-        versionCode (project.findProperty('VERSION_CODE') ?: '1').toInteger()
+        versionCode = (project.findProperty('VERSION_CODE') ?: '1').toString().toInteger()
         versionName '1.0'
         resValue 'string', 'site_url', (project.findProperty('SITE_URL') ?: 'https://chaty-v4cj.onrender.com')
     }
