@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.vexis.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.vexis.app'
+        minSdk 26
+        targetSdk 34
+        versionCode (project.findProperty('VERSION_CODE') ?: '1').toInteger()
+        versionName '1.0'
+        resValue 'string', 'site_url', (project.findProperty('SITE_URL') ?: 'https://chaty-v4cj.onrender.com')
+    }
+
+    buildFeatures {
+        resValues true
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('vexis.keystore')
+            storePassword 'vexis-pass-123'
+            keyAlias 'vexis'
+            keyPassword 'vexis-pass-123'
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

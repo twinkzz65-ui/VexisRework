@@ -1,0 +1,57 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      site_url:
+        description: 'Адрес сайта (https://...)'
+        required: false
+        default: 'https://chaty-v4cj.onrender.com'
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        id: key
+        uses: actions/cache@v4
+        with:
+          path: android/app/vexis.keystore
+          key: vexis-keystore-v1
+
+      - name: Create signing key
+        if: steps.key.outputs.cache-hit != 'true'
+        run: keytool -genkeypair -keystore android/app/vexis.keystore -storetype PKCS12 -storepass vexis-pass-123 -keypass vexis-pass-123 -alias vexis -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Vexis, O=Vexis, C=RU"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build release APK
+        run: gradle -p android assembleRelease --no-daemon -PSITE_URL="${{ inputs.site_url || 'https://chaty-v4cj.onrender.com' }}" -PVERSION_CODE=${{ github.run_number }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vexis-apk
+          path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Publish release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Vexis APK #${{ github.run_number }}
+          files: android/app/build/outputs/apk/release/*.apk

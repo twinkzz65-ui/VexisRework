@@ -20,7 +20,7 @@ const userById=id=>id==='service'?SERVICE:db.users[id];
 
 /* ---------- хранилище ---------- */
 let db={users:{},sessions:{},msgs:{},seq:0};
-function norm(){db.sessmeta=db.sessmeta||{};db.users=db.users||{};db.sessions=db.sessions||{};db.msgs=db.msgs||{};db.seq=db.seq||0}
+function norm(){db.gifts=db.gifts||{};db.gmeta=db.gmeta||{};db.gmeta.sold=db.gmeta.sold||{};db.gmeta.upg=db.gmeta.upg||{};db.gmeta.seq=db.gmeta.seq||0;db.sessmeta=db.sessmeta||{};db.users=db.users||{};db.sessions=db.sessions||{};db.msgs=db.msgs||{};db.seq=db.seq||0}
 try{db=JSON.parse(fs.readFileSync(DATA,'utf8'))}catch(_){}
 norm();
 async function upstash(cmd){const r=await fetch(UP_URL,{method:'POST',headers:{Authorization:'Bearer '+UP_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(cmd)});
@@ -38,7 +38,7 @@ const rnd=()=>crypto.randomBytes(32).toString('hex');
 const byPhone=p=>Object.values(db.users).find(u=>u.phone===p);
 const byTg=id=>Object.values(db.users).find(u=>u.tg===id);
 const fmt=p=>'+'+p.slice(0,3)+' '+p.slice(3,7)+' '+p.slice(7);
-const pub=u=>({id:u.id,phone:u.phone,first:u.first||'',last:u.last||'',username:u.username||'',bio:u.bio||'',bd:u.bd||'',hideSeen:u.hideSeen?1:0});
+const pub=u=>({stars:GF?GF.ensure(u).stars:(u.stars||0),wear:GF?GF.wearOf(u):null,id:u.id,phone:u.phone,first:u.first||'',last:u.last||'',username:u.username||'',bio:u.bio||'',bd:u.bd||'',hideSeen:u.hideSeen?1:0});
 function flood(key,max,win){const n=Date.now(),a=(hits.get(key)||[]).filter(t=>n-t<win);a.push(n);hits.set(key,a);return a.length>max}
 setInterval(()=>{const n=Date.now();for(const[k,v]of codes)if(v.exp<n)codes.delete(k);for(const[k,v]of signups)if(v.exp<n)signups.delete(k);for(const[k,a]of hits)if(!a.length||n-a[a.length-1]>6e5)hits.delete(k)},6e4).unref();
 
@@ -91,14 +91,18 @@ function link(a,b){for(const[x,y]of[[a,b],[b,a]]){if(!peers.has(x))peers.set(x,n
 function rebuildPeers(){peers.clear();for(const k of Object.keys(db.msgs)){const[a,b]=k.split('|');link(a,b)}}
 rebuildPeers();
 const online=id=>!!(conns.get(id)&&conns.get(id).size);
-const peerPub=u=>u.id==='service'?{id:'service',first:SERVICE_NAME,last:'',username:'',online:false,seen:0,service:1}:({id:u.id,first:u.first||'',last:u.last||'',username:u.username||'',online:u.hideSeen?false:online(u.id),seen:u.hideSeen?0:(u.seen||0)});
+const peerPub=u=>u.id==='service'?{id:'service',first:SERVICE_NAME,last:'',username:'',online:false,seen:0,service:1}:({wear:GF?GF.wearOf(u):null,id:u.id,first:u.first||'',last:u.last||'',username:u.username||'',online:u.hideSeen?false:online(u.id),seen:u.hideSeen?0:(u.seen||0)});
 function svc(uid,text){const m={id:++db.seq,from:'service',to:uid,text,ts:Date.now(),rp:null,rx:0,read:0};const k=ckey(uid,'service');(db.msgs[k]=db.msgs[k]||[]).push(m);link(uid,'service');save();emit(uid,'msg',{msg:mpub(m),peer:peerPub(SERVICE)})}
+function pushMsg(from,to,extra){const m=Object.assign({id:++db.seq,from,to,text:'',ts:Date.now(),rp:null,rx:0,read:from===to?1:0},extra);const k=ckey(from,to);(db.msgs[k]=db.msgs[k]||[]).push(m);link(from,to);
+ const fu=db.users[from],tu=db.users[to];if(fu&&fu.cleared&&fu.cleared[to])delete fu.cleared[to];if(tu&&tu.cleared&&tu.cleared[from])delete tu.cleared[from];
+ save();const mp=mpub(m);if(from!==to)emit(to,'msg',{msg:mp,peer:peerPub(fu)});emit(from,'msg',{msg:mp,peer:peerPub(tu)});return m}
 function device(req){const ua=req.headers['user-agent']||'';const os=/Android/.test(ua)?'Android':/iPhone|iPad/.test(ua)?'iOS':/Windows/.test(ua)?'Windows':/Mac OS/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':'неизвестное устройство';const br=/Edg\//.test(ua)?'Edge':/OPR\//.test(ua)?'Opera':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'браузер';return br+', '+os}
 const hasSession=id=>online(id)||Object.values(db.sessions).includes(id);
 function emit(uid,ev,data){const set=conns.get(uid);if(!set)return;const chunk=`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;for(const r of set)r.write(chunk)}
 function presence(u){const d={id:u.id,online:u.hideSeen?false:online(u.id),seen:u.hideSeen?0:(u.seen||0)};for(const p of peers.get(u.id)||[])if(p!==u.id)emit(p,'presence',d)}
 const STICKERS=new Set(['duck_saved','duck_cake']);
-const mpub=m=>({id:m.id,from:m.from,to:m.to,text:m.text,st:m.st||'',ts:m.ts,rp:m.rp||null,rx:m.rx?1:0,read:m.read?1:0});
+let GF=null;
+const mpub=m=>({act:m.act||'',g:m.g||'',gs:m.g&&GF?GF.gsnap(m.g):null,id:m.id,from:m.from,to:m.to,text:m.text,st:m.st||'',ts:m.ts,rp:m.rp||null,rx:m.rx?1:0,read:m.read?1:0});
 const visible=(u,peer,m)=>m.ts>((u.cleared||{})[peer]||0);
 function openStream(req,res,u,sh){res.sh=sh;
  res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','Connection':'keep-alive','X-Accel-Buffering':'no','X-Content-Type-Options':'nosniff'});
@@ -126,6 +130,7 @@ const clean=(s,n)=>String(s==null?'':s).replace(/[\u0000-\u001f]/g,' ').trim().s
 const ip=req=>TRUST_PROXY?String(req.headers['x-forwarded-for']||'').split(',')[0].trim()||req.socket.remoteAddress:req.socket.remoteAddress;
 function send(res,code,obj){const b=JSON.stringify(obj);res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(b)}
 const fail=(res,code,e,extra)=>send(res,code,Object.assign({error:e},extra));
+GF=require('./gifts')({getDb:()=>db,save,emit,send,fail,flood,peerPub,pushMsg,svc,crypto});
 function body(req){return new Promise((ok,no)=>{let s='';req.on('data',c=>{s+=c;if(s.length>20000){no(new Error('big'));req.destroy()}});req.on('end',()=>{try{ok(s?JSON.parse(s):{})}catch(e){no(e)}});req.on('error',no)})}
 function authUser(req){const m=/^Bearer (\w{64})$/.exec(req.headers.authorization||'');if(!m)return null;const id=db.sessions[sha(m[1])];return id&&db.users[id]||null}
 function session(u,req){const t=rnd(),h=sha(t);db.sessions[h]=u.id;db.sessmeta[h]={dev:req?device(req):'',ip:req?ip(req):'',ts:Date.now(),last:Date.now()};save();return t}
@@ -134,6 +139,7 @@ function dropSession(h){delete db.sessions[h];delete db.sessmeta[h];for(const se
 
 async function api(req,res,url){
  const p=url.pathname,me=authUser(req),I=ip(req),SH=me?authHash(req):null;
+ if(GF&&(p.startsWith('/api/gifts')||p==='/api/market'||p.startsWith('/api/stars'))){const bb=req.method==='POST'?await body(req):null;if(await GF.route(req,res,url,me,bb))return}
  if(SH&&db.sessmeta[SH]&&Date.now()-db.sessmeta[SH].last>60000){db.sessmeta[SH].last=Date.now();save()}
  if(WEBHOOK&&p===HOOK_PATH&&req.method==='POST'){
   if(req.headers['x-telegram-bot-api-secret-token']!==HOOK_SECRET)return fail(res,403,'FORBIDDEN');
