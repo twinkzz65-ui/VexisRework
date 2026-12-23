@@ -38,7 +38,16 @@ function market(q){
  const off=Math.max(0,+q.get('off')||0);
  return{items:L.slice(off,off+60).map(g=>gsnap(g.id)),total:L.length,facets,cols}}
 
-function catalog(){return{gifts:CAT.map(c=>({id:c.id,e:c.e,n:c.n,p:c.p,lim:c.lim,up:c.up,left:c.lim?left(c):0,conv:conv(c)})),models:MODELS,backdrops:BACK,symbols:SYMB,rules:{commission:COMMISSION,fee:TRANSFER_FEE,convert:CONVERT,claim:CLAIM,min:PRICE_MIN,max:PRICE_MAX,days:CONVERT_DAYS}}}
+/* перевод обычного подарка в коллекционный */
+function makeUnique(g,c){const num=(db.gmeta.upg[c.id]||0)+1;db.gmeta.upg[c.id]=num;
+ g.orig={from:g.anon?'':g.from,to:g.owner,ts:g.ts,msg:g.msg||''};g.uni={num,total:c.lim,model:pick(MODELS),backdrop:pick(BACK),symbol:pick(SYMB)};g.pre=0}
+/* тираж распродан: все ещё не улучшенные подарки этого вида улучшаются бесплатно */
+function soldOutUpgrade(c){if(!c.lim||!c.up||left(c)>0)return;
+ const L=Object.values(db.gifts).filter(g=>g.gid===c.id&&!g.uni);if(!L.length)return;
+ L.sort((a,b)=>a.ts-b.ts).forEach(g=>{makeUnique(g,c);upd(g)});save()}
+function catalog(){LIM.forEach(soldOutUpgrade);
+ const sale={};for(const g of Object.values(db.gifts))if(g.uni&&g.sale>0){const x=sale[g.gid]||(sale[g.gid]={n:0,floor:g.sale});x.n++;x.floor=Math.min(x.floor,g.sale)}
+ return{gifts:CAT.map(c=>({id:c.id,e:c.e,n:c.n,p:c.p,lim:c.lim,up:c.up,left:c.lim?left(c):0,conv:conv(c),sale:(sale[c.id]||{}).n||0,floor:(sale[c.id]||{}).floor||0})),models:MODELS,backdrops:BACK,symbols:SYMB,rules:{commission:COMMISSION,fee:TRANSFER_FEE,convert:CONVERT,claim:CLAIM,min:PRICE_MIN,max:PRICE_MAX,days:CONVERT_DAYS}}}
 
 async function route(req,res,url,me,b){
  const p=url.pathname,M=req.method;
@@ -66,6 +75,7 @@ async function route(req,res,url,me,b){
   if(c.lim)db.gmeta.sold[c.id]=(db.gmeta.sold[c.id]||0)+1;
   const g={id:'g'+(++db.gmeta.seq),gid:c.id,owner:to.id,from:me.id,anon:b.anon?1:0,msg:clean(b.msg,255),ts:Date.now(),pre:up?1:0};db.gifts[g.id]=g;save();
   pushMsg(me.id,to.id,{g:g.id});
+  soldOutUpgrade(c);
   if(to.id!==me.id)ctx.svc(to.id,'Вам подарили «'+c.n+'» '+c.e+'\nОткройте чат, чтобы забрать подарок, конвертировать его в звёзды'+(c.up?' или улучшить до коллекционного':'')+'.');
   send(res,200,{gift:gsnap(g.id),stars:me.stars});return true}
  return false}
@@ -88,8 +98,7 @@ async function route2(req,res,url,me,b){
  if(p==='/api/gifts/convert'){if(g.uni||g.conv)return fail(res,400,'BAD_STATE'),true;if(Date.now()-g.ts>CONVERT_DAYS*864e5)return fail(res,400,'EXPIRED'),true;addStars(me,conv(c),'Конвертация: '+c.n);delete db.gifts[g.id];save();emit(me.id,'giftgone',{id:g.id});if(g.from&&g.from!==me.id)emit(g.from,'giftupd',{gift:Object.assign(gsnap0(g,c),{gone:1})});send(res,200,{stars:me.stars});return true}
  if(p==='/api/gifts/upgrade'){if(g.uni||!c.up)return fail(res,400,'BAD_STATE'),true;
   const cost=g.pre?0:c.up;if(cost&&!charge(me,cost,'Улучшение: '+c.n))return fail(res,400,'NO_STARS',{need:cost}),true;
-  const num=(db.gmeta.upg[c.id]||0)+1;db.gmeta.upg[c.id]=num;
-  g.orig={from:g.anon?'':g.from,to:g.owner,ts:g.ts,msg:g.msg||''};g.uni={num,total:c.lim,model:pick(MODELS),backdrop:pick(BACK),symbol:pick(SYMB)};g.pre=0;save();upd(g);send(res,200,{gift:gsnap(g.id),stars:me.stars});return true}
+  makeUnique(g,c);save();upd(g);send(res,200,{gift:gsnap(g.id),stars:me.stars});return true}
  if(p==='/api/gifts/hide'){g.hid=b.hide?1:0;if(g.hid){g.pin=0;if(g.sale)return g.hid=0,fail(res,400,'ON_SALE'),true}save();upd(g);send(res,200,{gift:gsnap(g.id)});return true}
  if(p==='/api/gifts/pin'){if(b.pin){if(g.hid)return fail(res,400,'HIDDEN'),true;if(mine(me).filter(x=>x.pin).length>=6)return fail(res,400,'TOO_MANY'),true}g.pin=b.pin?1:0;save();upd(g);send(res,200,{gift:gsnap(g.id)});return true}
  if(p==='/api/gifts/sell'){if(!g.uni)return fail(res,400,'BAD_STATE'),true;const pr=Math.floor(+b.price);if(!(pr>=PRICE_MIN&&pr<=PRICE_MAX))return fail(res,400,'BAD_PRICE'),true;g.sale=pr;g.lts=Date.now();g.hid=0;save();upd(g);send(res,200,{gift:gsnap(g.id)});return true}
