@@ -246,7 +246,9 @@ const server=http.createServer(async(req,res)=>{
   let f=path.normalize(decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
   if(FLAT){const n=path.basename(f);f=FLAT_OK.test(n)&&!FLAT_NO.has(n)?path.join(PUB,n):path.join(PUB,'index.html')}else f=path.join(PUB,f);
   if(!f.startsWith(PUB+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){f=path.join(PUB,'index.html')}
-  res.writeHead(200,{'Content-Type':path.basename(f)==='manifest.json'?'application/manifest+json':MIME[path.extname(f)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
-  fs.createReadStream(f).pipe(res)}
+  res.writeHead(200,{'Content-Type':path.basename(f)==='manifest.json'?'application/manifest+json':MIME[path.extname(f)]||'application/octet-stream','Cache-Control':/^gift_/.test(path.basename(f))?'public, max-age=604800':'no-cache','X-Content-Type-Options':'nosniff',...(path.extname(f)==='.json'&&/\bgzip\b/.test(req.headers['accept-encoding']||'')?{'Content-Encoding':'gzip'}:{})});
+  const rs=fs.createReadStream(f);(path.extname(f)==='.json'&&/\bgzip\b/.test(req.headers['accept-encoding']||'')?rs.pipe(require('zlib').createGzip()):rs).pipe(res)}
  catch(e){if(!res.headersSent)send(res,e.message==='big'?413:400,{error:'BAD_REQUEST'});else res.end()}});
-(async()=>{await loadRemote();rebuildPeers();server.listen(PORT,HOST,()=>{console.log(`http://${HOST}:${PORT}`+(UP_URL?' (Upstash)':' (локальный файл)'));startBot().catch(e=>console.error('bot',e.message))})})();
+(async()=>{await loadRemote();rebuildPeers();server.listen(PORT,HOST,()=>{console.log(`http://${HOST}:${PORT}`+(UP_URL?' (Upstash)':' (локальный файл)'));startBot().catch(e=>console.error('bot',e.message));
+  /* не даём бесплатному Render засыпать: запрос на свой публичный адрес раз в 8 минут */
+  if(process.env.RENDER_EXTERNAL_URL){const self=process.env.RENDER_EXTERNAL_URL.replace(/\/$/,'')+'/api/config';setInterval(()=>{fetch(self).catch(()=>{})},8*60*1000)}})})();
